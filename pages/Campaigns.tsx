@@ -49,7 +49,8 @@ export const Campaigns: React.FC = () => {
       setCampaigns(data);
     } catch (error) {
       console.error(error);
-      alert('Erro ao buscar campanhas no banco de dados.');
+      const message = error instanceof Error ? error.message : 'Erro ao buscar campanhas no banco de dados.';
+      alert(message);
     } finally {
       setLoading(false);
     }

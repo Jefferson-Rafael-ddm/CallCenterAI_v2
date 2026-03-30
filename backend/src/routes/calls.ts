@@ -4,23 +4,55 @@ import { supabaseAdmin } from '../lib/supabase.js';
 
 export const callsRouter = Router();
 
+async function assertN8nSuccess(response: Response): Promise<void> {
+  const rawBody = await response.text();
+  let parsedBody: any = null;
+
+  if (rawBody) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      parsedBody = rawBody;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(`Erro n8n: ${response.status} ${response.statusText}`);
+  }
+
+  if (parsedBody && typeof parsedBody === 'object') {
+    const explicitFailure =
+      parsedBody.success === false ||
+      parsedBody.ok === false ||
+      parsedBody.executed === false ||
+      parsedBody.error;
+
+    if (explicitFailure) {
+      throw new Error(parsedBody.error || parsedBody.message || 'Webhook n8n respondeu falha');
+    }
+  }
+}
+
 callsRouter.post('/initiate', async (req, res) => {
   try {
-    const { contactId, campaignId, customerNumber, customerName } = req.body as {
+    const { contactId, campaignId, campaignContactId: incomingCampaignContactId, customerNumber, customerName, customerCpf, phoneId } = req.body as {
       contactId?: string;
       campaignId?: string;
+      campaignContactId?: string;
       customerNumber?: string;
       customerName?: string;
+      customerCpf?: string;
+      phoneId?: string;
     };
 
     if (!customerNumber || !customerName) {
       return res.status(400).json({ success: false, error: 'Telefone e nome sao obrigatorios' });
     }
 
-    let cpf = '';
+    let cpf = customerCpf || '';
     if (contactId) {
       const { data } = await supabaseAdmin.from('contacts').select('cpf').eq('id', contactId).maybeSingle();
-      cpf = data?.cpf || '';
+      cpf = data?.cpf || cpf;
     }
 
     const { data: n8nSetting } = await supabaseAdmin
@@ -49,7 +81,7 @@ callsRouter.post('/initiate', async (req, res) => {
       }
     }
 
-    let campaignContactId: string | null = null;
+    let campaignContactId: string | null = incomingCampaignContactId || null;
     if (campaignId && contactId) {
       const { data: cc } = await supabaseAdmin
         .from('campaign_contacts')
@@ -61,7 +93,7 @@ callsRouter.post('/initiate', async (req, res) => {
         .limit(1)
         .maybeSingle();
 
-      campaignContactId = cc?.id || null;
+      campaignContactId = cc?.id || campaignContactId;
 
       if (cc?.id) {
         await supabaseAdmin
@@ -80,6 +112,8 @@ callsRouter.post('/initiate', async (req, res) => {
       customerNumber,
       customerName,
       cpf,
+      customerCpf: cpf,
+      phoneId: phoneId || null,
       assistantId,
       phoneNumberId,
       callbackUrl,
@@ -98,9 +132,7 @@ callsRouter.post('/initiate', async (req, res) => {
       body: JSON.stringify(n8nPayload)
     });
 
-    if (!response.ok) {
-      throw new Error(`Erro n8n: ${response.status} ${response.statusText}`);
-    }
+    await assertN8nSuccess(response);
 
     return res.json({ success: true, message: 'Ligacao iniciada' });
   } catch (error: any) {

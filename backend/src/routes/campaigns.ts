@@ -21,6 +21,35 @@ function shuffleArray<T>(array: T[]): T[] {
   return shuffled;
 }
 
+async function assertN8nSuccess(response: Response): Promise<void> {
+  const rawBody = await response.text();
+  let parsedBody: any = null;
+
+  if (rawBody) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      parsedBody = rawBody;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(`Erro n8n: ${response.status} ${response.statusText}`);
+  }
+
+  if (parsedBody && typeof parsedBody === 'object') {
+    const explicitFailure =
+      parsedBody.success === false ||
+      parsedBody.ok === false ||
+      parsedBody.executed === false ||
+      parsedBody.error;
+
+    if (explicitFailure) {
+      throw new Error(parsedBody.error || parsedBody.message || 'Webhook n8n respondeu falha');
+    }
+  }
+}
+
 export const campaignsRouter = Router();
 
 campaignsRouter.post('/start', async (req, res) => {
@@ -103,13 +132,14 @@ campaignsRouter.post('/start', async (req, res) => {
 
     const { data: n8nSetting } = await supabaseAdmin
       .from('app_settings')
-      .select('setting_value')
-      .eq('setting_key', 'n8n_webhook_url')
-      .limit(1)
-      .maybeSingle();
+      .select('setting_key, setting_value')
+      .in('setting_key', ['n8n_webhook_url', 'n8n_webhook_vapi', 'webhook_url']);
 
     const n8nWebhookUrl =
-      n8nSetting?.setting_value || 'https://n8n-n8n-start.xzz0ed.easypanel.host/webhook/callcenteria';
+      n8nSetting?.find((item: any) => item.setting_key === 'n8n_webhook_url')?.setting_value ||
+      n8nSetting?.find((item: any) => item.setting_key === 'n8n_webhook_vapi')?.setting_value ||
+      n8nSetting?.find((item: any) => item.setting_key === 'webhook_url')?.setting_value ||
+      'https://n8n-n8n-start.xzz0ed.easypanel.host/webhook/callcenteria';
     const callbackUrl = `${env.backendPublicUrl}/api/webhooks/vapi/callback`;
 
     const processContact = async (cc: any, lineIndex: number): Promise<ProcessResult> => {
@@ -141,6 +171,7 @@ campaignsRouter.post('/start', async (req, res) => {
           campaignId: campaign.id,
           customerNumber: phoneNumber,
           customerName: contact.nome,
+          cpf: contact.cpf,
           customerCpf: contact.cpf,
           assistantId: campaign.assistant_vapi_id,
           phoneNumberId: linhaVapiId || String(campaign.linha_vapi_id || '').split(',')[0],
@@ -153,7 +184,7 @@ campaignsRouter.post('/start', async (req, res) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(n8nPayload)
         });
-        if (!response.ok) throw new Error(`Erro n8n: ${response.status} ${response.statusText}`);
+        await assertN8nSuccess(response);
 
         const { error: updateError } = await supabaseAdmin
           .from('campaign_contacts')
@@ -178,6 +209,7 @@ campaignsRouter.post('/start', async (req, res) => {
     // para evitar sobrecarga e garantir que as chamadas sejam processadas 
     // corretamente, mesmo para campanhas grandes
     let processedCount = 0;
+
     for (let i = 0; i < eligibleContacts.length; i += CONCURRENT_BATCH_SIZE) {
       const batch = eligibleContacts.slice(i, i + CONCURRENT_BATCH_SIZE);
 

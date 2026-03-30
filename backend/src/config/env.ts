@@ -6,12 +6,9 @@ import dotenv from 'dotenv';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const candidates = [
-  path.resolve(process.cwd(), '.env'),
-  path.resolve(process.cwd(), 'backend/.env'),
-  path.resolve(__dirname, '../../.env'),
-  path.resolve(__dirname, '../../../.env')
-];
+const backendEnvPath = path.resolve(__dirname, '../../.env');
+const rootEnvPath = path.resolve(__dirname, '../../../.env');
+const candidates = [backendEnvPath, rootEnvPath];
 
 for (const envFile of candidates) {
   if (fs.existsSync(envFile)) {
@@ -19,10 +16,57 @@ for (const envFile of candidates) {
   }
 }
 
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing required env var: ${name}`);
-  return value;
+const requiredVars = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'] as const;
+const missingVars = requiredVars.filter((name) => !process.env[name]);
+
+if (missingVars.length > 0) {
+  const checkedFiles = candidates.join(', ');
+
+  throw new Error(
+    `Missing required env vars: ${missingVars.join(', ')}. ` +
+      `Preencha esses valores em .env (raiz do projeto ou backend/.env). ` +
+      `Arquivos verificados: ${checkedFiles}`
+  );
+}
+
+function required(name: (typeof requiredVars)[number]): string {
+  return process.env[name]!;
+}
+
+function isLikelyJwt(value: string): boolean {
+  return value.startsWith('eyJ') && value.split('.').length === 3;
+}
+
+function isLikelySupabaseSecret(value: string): boolean {
+  return value.startsWith('sb_secret_');
+}
+
+function isLikelySupabasePublishable(value: string): boolean {
+  return value.startsWith('sb_publishable_');
+}
+
+function assertValidSupabaseKey(name: string, value: string, expected: 'service' | 'anon') {
+  const isAccepted =
+    isLikelyJwt(value) ||
+    (expected === 'service' ? isLikelySupabaseSecret(value) : isLikelySupabasePublishable(value));
+
+  if (isAccepted) return;
+
+  const expectedDescription =
+    expected === 'service'
+      ? 'uma service role JWT (eyJ...) ou secret key (sb_secret_...)'
+      : 'uma anon JWT (eyJ...) ou publishable key (sb_publishable_...)';
+
+  throw new Error(
+    `Variavel ${name} invalida. Esperado ${expectedDescription}. ` +
+      `Valor atual parece estar em formato incorreto para a API do Supabase.`
+  );
+}
+
+assertValidSupabaseKey('SUPABASE_SERVICE_ROLE_KEY', required('SUPABASE_SERVICE_ROLE_KEY'), 'service');
+
+if (process.env.SUPABASE_ANON_KEY) {
+  assertValidSupabaseKey('SUPABASE_ANON_KEY', process.env.SUPABASE_ANON_KEY, 'anon');
 }
 
 export const env = {

@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabaseClient';
 import { apiRequest } from '../lib/apiClient';
+import { getSupabaseSettings } from '../lib/settings';
 import { Campaign, Contact, Call } from '../types';
 
 export const supabaseService = {
@@ -7,6 +8,11 @@ export const supabaseService = {
   // --- CAMPAIGNS ---
 
   async getCampaigns(): Promise<Campaign[]> {
+    const { url, key } = getSupabaseSettings();
+    if (!url || !key) {
+      throw new Error('Supabase não configurado. Preencha Project URL e Anon Key na tela Configurações.');
+    }
+
     const { data, error } = await supabase
       .from('campaigns')
       .select('*')
@@ -628,7 +634,7 @@ export const supabaseService = {
     const { data, error } = await supabase
       .from('calls')
       .select('analysis, summary, ended_reason')
-      .eq('success_evaluation', false) // Only look at failed calls (objections)
+      .eq('success_evaluation', 'false') // Stored as text in the current schema
       .order('started_at', { ascending: false })
       .limit(200); // Analyze sample of last 200 calls
 
@@ -716,7 +722,7 @@ export const supabaseService = {
 
       // 2. Sentiment Stats (Proxy: Success = Positive, Fail = Negative/Neutral)
       const { count: totalCalls } = await supabase.from('calls').select('*', { count: 'exact', head: true });
-      const { count: successCalls } = await supabase.from('calls').select('*', { count: 'exact', head: true }).eq('success_evaluation', true);
+      const { count: successCalls } = await supabase.from('calls').select('*', { count: 'exact', head: true }).eq('success_evaluation', 'true');
 
       const sentimentPositivePercent = totalCalls ? Math.round(((successCalls || 0) / totalCalls) * 100) : 0;
 
